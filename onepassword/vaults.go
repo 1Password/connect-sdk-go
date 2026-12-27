@@ -31,7 +31,7 @@ const (
 	UnknownVault     VaultType = "UNKNOWN"
 )
 
-// UnmarshalJSON Unmarshall Vault Type enum strings to Go string enums
+// UnmarshalJSON Unmarshal Vault Type enum strings to Go string enums
 func (vt *VaultType) UnmarshalJSON(b []byte) error {
 	var s string
 	json.Unmarshal(b, &s)

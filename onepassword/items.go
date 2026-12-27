@@ -60,7 +60,7 @@ const (
 	FieldTypeUnknown          ItemFieldType = "UNKNOWN"
 )
 
-// UnmarshalJSON Unmarshall Item Category enum strings to Go string enums
+// UnmarshalJSON Unmarshal Item Category enum strings to Go string enums
 func (ic *ItemCategory) UnmarshalJSON(b []byte) error {
 	var s string
 	json.Unmarshal(b, &s)

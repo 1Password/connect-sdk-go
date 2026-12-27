@@ -64,7 +64,7 @@ func (v serverVersion) String() string {
 	return v.version.String()
 }
 
-// IsGreaterOrEqualThan returns true if the lefthand-side version is equal to or or a higher version than the provided
+// IsGreaterOrEqualThan returns true if the lefthand-side version is equal to or a higher version than the provided
 // minimum according to the semantic versioning rules.
 func (v version) IsGreaterOrEqualThan(min version) bool {
 	if v.major != min.major {
