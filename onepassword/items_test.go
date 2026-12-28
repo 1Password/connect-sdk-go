@@ -1,6 +1,7 @@
 package onepassword
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -10,6 +11,39 @@ var testUsernmae = "user123"
 var testPassword = "Password2!"
 var testOther = "Test Value"
 var testTOTP = "154626"
+
+func TestGeneratorRecipeCharacterSets(t *testing.T) {
+	recipe := GeneratorRecipe{CharacterSets: []CharacterSet{Letters, Digits, Symbols}}
+	if !recipe.ValidCharacterSets() {
+		t.Fatal("expected all supported character sets to be valid")
+	}
+	data, err := json.Marshal(recipe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"characterSets":["LETTERS","DIGITS","SYMBOLS"]}`
+	if string(data) != want {
+		t.Fatalf("got %s, want %s", data, want)
+	}
+}
+
+func TestValidCharacterSets(t *testing.T) {
+	for _, tc := range []struct {
+		sets []CharacterSet
+		want bool
+	}{
+		{nil, true},
+		{[]CharacterSet{}, true},
+		{[]CharacterSet{Letters}, true},
+		{[]CharacterSet{Letters, "UNKNOWN"}, false},
+		{[]CharacterSet{Letters, Digits, Symbols, Letters}, false},
+	} {
+		recipe := GeneratorRecipe{CharacterSets: tc.sets}
+		if got := recipe.ValidCharacterSets(); got != tc.want {
+			t.Errorf("ValidCharacterSets(%v) = %t, want %t", tc.sets, got, tc.want)
+		}
+	}
+}
 
 func TestItemGetValuePassword(t *testing.T) {
 	login := testLogin()

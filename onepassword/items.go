@@ -120,11 +120,36 @@ type ItemSection struct {
 	Label string `json:"label,omitempty"`
 }
 
+// CharacterSet identifies a group of characters for password generation.
+type CharacterSet string
+
+const (
+	Letters CharacterSet = "LETTERS"
+	Digits  CharacterSet = "DIGITS"
+	Symbols CharacterSet = "SYMBOLS"
+)
+
 // GeneratorRecipe Representation of a "recipe" used to generate a field
 type GeneratorRecipe struct {
-	Length            int      `json:"length,omitempty"`
-	CharacterSets     []string `json:"characterSets,omitempty"`
-	ExcludeCharacters string   `json:"excludeCharacters,omitempty"`
+	Length            int            `json:"length,omitempty"`
+	CharacterSets     []CharacterSet `json:"characterSets,omitempty"`
+	ExcludeCharacters string         `json:"excludeCharacters,omitempty"`
+}
+
+// ValidCharacterSets reports whether the recipe lists up to three supported
+// character sets. An empty list is valid.
+func (r GeneratorRecipe) ValidCharacterSets() bool {
+	if len(r.CharacterSets) > 3 {
+		return false
+	}
+	for _, set := range r.CharacterSets {
+		switch set {
+		case Letters, Digits, Symbols:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // ItemField Representation of a single field on an Item
