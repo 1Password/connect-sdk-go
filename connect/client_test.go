@@ -2,6 +2,7 @@ package connect
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
@@ -12,8 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/opentracing/opentracing-go"
 	"github.com/stretchr/testify/assert"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/1Password/connect-sdk-go/onepassword"
 )
@@ -67,7 +69,7 @@ func TestMain(m *testing.M) {
 		URL:       validHost,
 		Token:     validToken,
 		userAgent: testUserAgent,
-		tracer:    opentracing.GlobalTracer(),
+		tracer:    otel.Tracer("test"),
 		client:    mockHTTPClient,
 	}
 
@@ -75,6 +77,24 @@ func TestMain(m *testing.M) {
 	requestFail = false
 
 	os.Exit(m.Run())
+}
+
+func TestBuildRequestPropagatesB3(t *testing.T) {
+	traceID := trace.TraceID{1}
+	spanID := trace.SpanID{2}
+	spanContext := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    traceID,
+		SpanID:     spanID,
+		TraceFlags: trace.FlagsSampled,
+	})
+	ctx := trace.ContextWithSpanContext(context.Background(), spanContext)
+	request, err := testClient.buildRequest(http.MethodGet, "/v1/vaults", http.NoBody, trace.SpanFromContext(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert.Equal(t, traceID.String(), request.Header.Get("X-B3-TraceId"))
+	assert.Equal(t, spanID.String(), request.Header.Get("X-B3-SpanId"))
+	assert.Equal(t, "1", request.Header.Get("X-B3-Sampled"))
 }
 
 func TestNewClientFromEnvironmentWithoutHost(t *testing.T) {

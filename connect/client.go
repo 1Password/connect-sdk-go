@@ -2,6 +2,7 @@ package connect
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,10 +14,11 @@ import (
 	"reflect"
 	"regexp"
 
-	"github.com/opentracing/opentracing-go"
-	"github.com/opentracing/opentracing-go/ext"
-	jaegerClientConfig "github.com/uber/jaeger-client-go/config"
-	"github.com/uber/jaeger-client-go/zipkin"
+	"go.opentelemetry.io/contrib/propagators/b3"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/1Password/connect-sdk-go/onepassword"
 )
@@ -90,23 +92,12 @@ func NewClient(url string, token string) Client {
 
 // NewClientWithUserAgent Returns a Secret Service client for a given url and jwt and identifies with userAgent
 func NewClientWithUserAgent(url string, token string, userAgent string) Client {
-	if !opentracing.IsGlobalTracerRegistered() {
-		cfg := jaegerClientConfig.Configuration{}
-		zipkinPropagator := zipkin.NewZipkinB3HTTPHeaderPropagator()
-		cfg.InitGlobalTracer(
-			userAgent,
-			jaegerClientConfig.Injector(opentracing.HTTPHeaders, zipkinPropagator),
-			jaegerClientConfig.Extractor(opentracing.HTTPHeaders, zipkinPropagator),
-			jaegerClientConfig.ZipkinSharedRPCSpan(true),
-		)
-	}
-
 	return &restClient{
 		URL:   url,
 		Token: token,
 
 		userAgent: userAgent,
-		tracer:    opentracing.GlobalTracer(),
+		tracer:    otel.Tracer("github.com/1Password/connect-sdk-go/connect"),
 
 		client: http.DefaultClient,
 	}
@@ -116,14 +107,14 @@ type restClient struct {
 	URL       string
 	Token     string
 	userAgent string
-	tracer    opentracing.Tracer
+	tracer    trace.Tracer
 	client    httpClient
 }
 
 // GetVaults Get a list of all available vaults
 func (rs *restClient) GetVaults() ([]onepassword.Vault, error) {
-	span := rs.tracer.StartSpan("GetVaults")
-	defer span.Finish()
+	span := rs.startSpan("GetVaults")
+	defer span.End()
 
 	vaultURL := fmt.Sprintf("/v1/vaults")
 	request, err := rs.buildRequest(http.MethodGet, vaultURL, http.NoBody, span)
@@ -146,8 +137,8 @@ func (rs *restClient) GetVaults() ([]onepassword.Vault, error) {
 
 // GetVault Get a vault based on its name or ID
 func (rs *restClient) GetVault(vaultQuery string) (*onepassword.Vault, error) {
-	span := rs.tracer.StartSpan("GetVault")
-	defer span.Finish()
+	span := rs.startSpan("GetVault")
+	defer span.End()
 
 	if vaultQuery == "" {
 		return nil, fmt.Errorf("Please provide either the vault name or its ID.")
@@ -163,8 +154,8 @@ func (rs *restClient) GetVaultByUUID(uuid string) (*onepassword.Vault, error) {
 		return nil, vaultUUIDError
 	}
 
-	span := rs.tracer.StartSpan("GetVaultByUUID")
-	defer span.Finish()
+	span := rs.startSpan("GetVaultByUUID")
+	defer span.End()
 
 	vaultURL := fmt.Sprintf("/v1/vaults/%s", uuid)
 	request, err := rs.buildRequest(http.MethodGet, vaultURL, http.NoBody, span)
@@ -185,8 +176,8 @@ func (rs *restClient) GetVaultByUUID(uuid string) (*onepassword.Vault, error) {
 }
 
 func (rs *restClient) GetVaultByTitle(vaultName string) (*onepassword.Vault, error) {
-	span := rs.tracer.StartSpan("GetVaultByTitle")
-	defer span.Finish()
+	span := rs.startSpan("GetVaultByTitle")
+	defer span.End()
 
 	vaults, err := rs.GetVaultsByTitle(vaultName)
 	if err != nil {
@@ -201,8 +192,8 @@ func (rs *restClient) GetVaultByTitle(vaultName string) (*onepassword.Vault, err
 }
 
 func (rs *restClient) GetVaultsByTitle(title string) ([]onepassword.Vault, error) {
-	span := rs.tracer.StartSpan("GetVaultsByTitle")
-	defer span.Finish()
+	span := rs.startSpan("GetVaultsByTitle")
+	defer span.End()
 
 	filter := url.QueryEscape(fmt.Sprintf("title eq \"%s\"", title))
 	itemURL := fmt.Sprintf("/v1/vaults?filter=%s", filter)
@@ -240,8 +231,8 @@ func (rs *restClient) getVaultUUID(vaultQuery string) (string, error) {
 
 // GetItem Get a specific Item from the 1Password Connect API by either title or UUID
 func (rs *restClient) GetItem(itemQuery string, vaultQuery string) (*onepassword.Item, error) {
-	span := rs.tracer.StartSpan("GetItem")
-	defer span.Finish()
+	span := rs.startSpan("GetItem")
+	defer span.End()
 
 	if itemQuery == "" {
 		return nil, fmt.Errorf("Please provide either the item name or its ID.")
@@ -267,8 +258,8 @@ func (rs *restClient) GetItemByUUID(uuid string, vaultQuery string) (*onepasswor
 		return nil, err
 	}
 
-	span := rs.tracer.StartSpan("GetItemByUUID")
-	defer span.Finish()
+	span := rs.startSpan("GetItemByUUID")
+	defer span.End()
 
 	itemURL := fmt.Sprintf("/v1/vaults/%s/items/%s", vaultUUID, uuid)
 	request, err := rs.buildRequest(http.MethodGet, itemURL, http.NoBody, span)
@@ -294,8 +285,8 @@ func (rs *restClient) GetItemByTitle(title string, vaultQuery string) (*onepassw
 		return nil, err
 	}
 
-	span := rs.tracer.StartSpan("GetItemByTitle")
-	defer span.Finish()
+	span := rs.startSpan("GetItemByTitle")
+	defer span.End()
 	items, err := rs.GetItemsByTitle(title, vaultUUID)
 	if err != nil {
 		return nil, err
@@ -314,8 +305,8 @@ func (rs *restClient) GetItemsByTitle(title string, vaultQuery string) ([]onepas
 		return nil, err
 	}
 
-	span := rs.tracer.StartSpan("GetItemsByTitle")
-	defer span.Finish()
+	span := rs.startSpan("GetItemsByTitle")
+	defer span.End()
 
 	filter := url.QueryEscape(fmt.Sprintf("title eq \"%s\"", title))
 	itemURL := fmt.Sprintf("/v1/vaults/%s/items?filter=%s", vaultUUID, filter)
@@ -352,8 +343,8 @@ func (rs *restClient) GetItems(vaultQuery string) ([]onepassword.Item, error) {
 		return nil, err
 	}
 
-	span := rs.tracer.StartSpan("GetItems")
-	defer span.Finish()
+	span := rs.startSpan("GetItems")
+	defer span.End()
 
 	itemURL := fmt.Sprintf("/v1/vaults/%s/items", vaultUUID)
 	request, err := rs.buildRequest(http.MethodGet, itemURL, http.NoBody, span)
@@ -395,8 +386,8 @@ func (rs *restClient) CreateItem(item *onepassword.Item, vaultQuery string) (*on
 		return nil, err
 	}
 
-	span := rs.tracer.StartSpan("CreateItem")
-	defer span.Finish()
+	span := rs.startSpan("CreateItem")
+	defer span.End()
 
 	itemURL := fmt.Sprintf("/v1/vaults/%s/items", vaultUUID)
 	itemBody, err := json.Marshal(item)
@@ -424,8 +415,8 @@ func (rs *restClient) CreateItem(item *onepassword.Item, vaultQuery string) (*on
 
 // UpdateItem Update a new item in a specified vault
 func (rs *restClient) UpdateItem(item *onepassword.Item, vaultUUID string) (*onepassword.Item, error) {
-	span := rs.tracer.StartSpan("UpdateItem")
-	defer span.Finish()
+	span := rs.startSpan("UpdateItem")
+	defer span.End()
 
 	itemURL := fmt.Sprintf("/v1/vaults/%s/items/%s", item.Vault.ID, item.ID)
 	itemBody, err := json.Marshal(item)
@@ -453,8 +444,8 @@ func (rs *restClient) UpdateItem(item *onepassword.Item, vaultUUID string) (*one
 
 // DeleteItem Delete a new item in a specified vault
 func (rs *restClient) DeleteItem(item *onepassword.Item, vaultUUID string) error {
-	span := rs.tracer.StartSpan("DeleteItem")
-	defer span.Finish()
+	span := rs.startSpan("DeleteItem")
+	defer span.End()
 
 	itemURL := fmt.Sprintf("/v1/vaults/%s/items/%s", item.Vault.ID, item.ID)
 	request, err := rs.buildRequest(http.MethodDelete, itemURL, http.NoBody, span)
@@ -484,8 +475,8 @@ func (rs *restClient) DeleteItemByID(itemUUID string, vaultQuery string) error {
 		return err
 	}
 
-	span := rs.tracer.StartSpan("DeleteItemByID")
-	defer span.Finish()
+	span := rs.startSpan("DeleteItemByID")
+	defer span.End()
 
 	itemURL := fmt.Sprintf("/v1/vaults/%s/items/%s", vaultUUID, itemUUID)
 	request, err := rs.buildRequest(http.MethodDelete, itemURL, http.NoBody, span)
@@ -507,8 +498,8 @@ func (rs *restClient) DeleteItemByID(itemUUID string, vaultQuery string) error {
 
 // DeleteItemByTitle Delete a new item in a specified vault, specifying the item's title
 func (rs *restClient) DeleteItemByTitle(title string, vaultQuery string) error {
-	span := rs.tracer.StartSpan("DeleteItemByTitle")
-	defer span.Finish()
+	span := rs.startSpan("DeleteItemByTitle")
+	defer span.End()
 
 	item, err := rs.GetItemByTitle(title, vaultQuery)
 	if err != nil {
@@ -528,8 +519,8 @@ func (rs *restClient) GetFiles(itemQuery string, vaultQuery string) ([]onepasswo
 		return nil, err
 	}
 
-	span := rs.tracer.StartSpan("GetFiles")
-	defer span.Finish()
+	span := rs.startSpan("GetFiles")
+	defer span.End()
 
 	jsonURL := fmt.Sprintf("/v1/vaults/%s/items/%s/files", vaultUUID, itemUUID)
 	request, err := rs.buildRequest(http.MethodGet, jsonURL, http.NoBody, span)
@@ -566,8 +557,8 @@ func (rs *restClient) GetFile(uuid string, itemQuery string, vaultQuery string) 
 		return nil, err
 	}
 
-	span := rs.tracer.StartSpan("GetFile")
-	defer span.Finish()
+	span := rs.startSpan("GetFile")
+	defer span.End()
 
 	itemURL := fmt.Sprintf("/v1/vaults/%s/items/%s/files/%s", vaultUUID, itemUUID, uuid)
 	request, err := rs.buildRequest(http.MethodGet, itemURL, http.NoBody, span)
@@ -644,8 +635,8 @@ func (rs *restClient) DownloadFile(file *onepassword.File, targetDirectory strin
 }
 
 func (rs *restClient) retrieveDocumentContent(file *onepassword.File) (*http.Response, error) {
-	span := rs.tracer.StartSpan("GetFileContent")
-	defer span.Finish()
+	span := rs.startSpan("GetFileContent")
+	defer span.End()
 
 	request, err := rs.buildRequest(http.MethodGet, file.ContentPath, http.NoBody, span)
 	if err != nil {
@@ -674,10 +665,17 @@ func createFile(path string) (*os.File, error) {
 	return osFile, nil
 }
 
-func (rs *restClient) buildRequest(method string, path string, body io.Reader, span opentracing.Span) (*http.Request, error) {
+func (rs *restClient) startSpan(name string) trace.Span {
+	_, span := rs.tracer.Start(context.Background(), name, trace.WithSpanKind(trace.SpanKindClient))
+	return span
+}
+
+var b3Propagator = b3.New(b3.WithInjectEncoding(b3.B3MultipleHeader))
+
+func (rs *restClient) buildRequest(method string, path string, body io.Reader, span trace.Span) (*http.Request, error) {
 	url := fmt.Sprintf("%s%s", rs.URL, path)
 
-	request, err := http.NewRequest(method, url, body)
+	request, err := http.NewRequestWithContext(trace.ContextWithSpan(context.Background(), span), method, url, body)
 	if err != nil {
 		return nil, err
 	}
@@ -686,11 +684,11 @@ func (rs *restClient) buildRequest(method string, path string, body io.Reader, s
 	request.Header.Set("Authorization", fmt.Sprintf("Bearer %s", rs.Token))
 	request.Header.Set("User-Agent", rs.userAgent)
 
-	ext.SpanKindRPCClient.Set(span)
-	ext.HTTPUrl.Set(span, path)
-	ext.HTTPMethod.Set(span, method)
-
-	rs.tracer.Inject(span.Context(), opentracing.HTTPHeaders, opentracing.HTTPHeadersCarrier(request.Header))
+	span.SetAttributes(
+		attribute.String("http.request.method", method),
+		attribute.String("url.path", path),
+	)
+	b3Propagator.Inject(request.Context(), propagation.HeaderCarrier(request.Header))
 
 	return request, nil
 }
