@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strings"
 
 	"github.com/opentracing/opentracing-go"
 	"github.com/opentracing/opentracing-go/ext"
@@ -103,7 +104,7 @@ func NewClientWithUserAgent(url string, token string, userAgent string) Client {
 
 	return &restClient{
 		URL:   url,
-		Token: token,
+		Token: strings.TrimSpace(token),
 
 		userAgent: userAgent,
 		tracer:    opentracing.GlobalTracer(),

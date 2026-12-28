@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/ioutil"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
@@ -124,6 +125,19 @@ func TestNewClientFromEnvironment(t *testing.T) {
 		t.Logf("Expected user-agent of %q, got %q", testUserAgent, restClient.userAgent)
 		t.FailNow()
 	}
+}
+
+func TestNewClientTrimsTokenWhitespace(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer token", r.Header.Get("Authorization"))
+		w.Header().Set(VersionHeaderKey, testServerDefaultVersion.String())
+		fmt.Fprint(w, "[]")
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, " \ttoken\r\n")
+	_, err := client.GetVaults()
+	assert.NoError(t, err)
 }
 
 func TestNewClient(t *testing.T) {
